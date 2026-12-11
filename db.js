@@ -124,3 +124,30 @@ function seedIfEmpty() {
 seedIfEmpty();
 
 module.exports = { db, tx, insertListing };
+
+// Bootstrap a dedicated admin from private deployment settings.
+// Use a new email; never promote an existing unverified signup.
+function bootstrapAdmin(database, env = process.env) {
+  const email = String(env.ADMIN_BOOTSTRAP_EMAIL || '').trim().toLowerCase();
+  const password = env.ADMIN_BOOTSTRAP_PASSWORD || '';
+  if (!email && !password) return;
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email) || email.length > 120 ||
+      password.length < 16 || password.length > 100) {
+    throw new Error('Admin bootstrap requires a valid email and a 16-100 character password.');
+  }
+  const existing = database.prepare('SELECT is_admin FROM users WHERE email = ?').get(email);
+  if (existing) {
+    if (!existing.is_admin) throw new Error('Admin bootstrap email belongs to a regular account. Use a new email.');
+    return;
+  }
+  const crypto = require('crypto');
+  const salt = crypto.randomBytes(16).toString('hex');
+  const hash = crypto.scryptSync(password, salt, 64).toString('hex');
+  let code;
+  do { code = crypto.randomBytes(12).toString('hex').toUpperCase(); }
+  while (database.prepare('SELECT 1 FROM users WHERE referral_code = ?').get(code));
+  database.prepare(`INSERT INTO users
+    (name,email,pass_hash,pass_salt,referral_code,credits,is_admin,created_at)
+    VALUES (?,?,?,?,?,0,1,?)`).run('Site Admin', email, hash, salt, code, Date.now());
+}
+bootstrapAdmin(db);
